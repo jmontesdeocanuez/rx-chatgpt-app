@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Pharmacy Rx Assistant</title>
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+      :root {
+        color: #0b0b0f;
+        font-family: "Inter", system-ui, -apple-system, sans-serif;
+      }
+      html, body {
+        width: 100%; height: 100%; margin: 0; padding: 0;
+        box-sizing: border-box; background: #f6f8fb;
+      }
+      #app {
+        width: 100%; max-width: 480px; margin: 0 auto; padding: 16px;
+        display: flex; flex-direction: column; gap: 12px;
+      }
+      h2 { margin: 0; font-size: 1.25rem; }
+
+      /* Map */
+      #map {
+        width: 100%; height: 320px; border-radius: 12px; overflow: hidden;
+        box-shadow: 0 4px 12px rgba(15,23,42,.1);
+      }
+
+      /* Status */
+      #status {
+        text-align: center; color: #888; font-size: .9rem; padding: 16px 0;
+      }
+
+      /* Info panel (cards) */
+      #info-panel { display: flex; flex-direction: column; gap: 10px; }
+      #info-panel:empty { display: none; }
+
+      .card {
+        background: #fff; border-radius: 12px; padding: 14px 16px;
+        box-shadow: 0 2px 8px rgba(15,23,42,.07);
+      }
+      .card-title {
+        font-weight: 700; font-size: 1rem; margin-bottom: 8px;
+      }
+      .card-row {
+        display: flex; justify-content: space-between; align-items: center;
+        padding: 4px 0; font-size: .875rem;
+      }
+      .card-row .label { color: #666; }
+      .card-row .value { font-weight: 600; }
+
+      /* Tier badges */
+      .tier-badge {
+        display: inline-block; padding: 2px 8px; border-radius: 6px;
+        font-size: .75rem; font-weight: 600; color: #fff;
+      }
+      .tier-1 { background: #10b981; }
+      .tier-2 { background: #f59e0b; }
+      .tier-3 { background: #ef4444; }
+
+      /* Prior auth warning */
+      .prior-auth {
+        margin-top: 8px; padding: 8px 12px; border-radius: 8px;
+        background: #fef3c7; color: #92400e; font-size: .8rem; font-weight: 500;
+      }
+
+      /* Savings highlight */
+      .savings {
+        margin-top: 8px; padding: 8px 12px; border-radius: 8px;
+        background: #d1fae5; color: #065f46; font-size: .85rem; font-weight: 600;
+      }
+
+      /* Alternatives */
+      .alternatives {
+        margin-top: 8px; font-size: .8rem; color: #555;
+      }
+
+      /* Interaction cards */
+      .interaction-card {
+        border-radius: 10px; padding: 12px 14px; margin-bottom: 0;
+        font-size: .875rem; line-height: 1.4;
+      }
+      .interaction-card .severity-label {
+        font-weight: 700; text-transform: uppercase; font-size: .75rem;
+        margin-bottom: 4px;
+      }
+      .interaction-card .drug-pair {
+        font-weight: 600; margin-bottom: 4px;
+      }
+      .severity-high { background: #fee2e2; color: #991b1b; }
+      .severity-moderate { background: #fef3c7; color: #92400e; }
+      .severity-low { background: #ecfdf5; color: #065f46; }
+
+      /* Price comparison list */
+      .price-row {
+        display: flex; align-items: center; gap: 10px;
+        padding: 8px 12px; border-radius: 10px; margin-bottom: 6px;
+        font-size: .875rem; cursor: pointer; transition: background .15s;
+      }
+      .price-row:hover { filter: brightness(.97); }
+      .price-rank {
+        width: 24px; height: 24px; border-radius: 50%;
+        display: flex; align-items: center; justify-content: center;
+        font-weight: 700; font-size: .75rem; color: #fff; flex-shrink: 0;
+      }
+      .price-row .pharm-info { flex: 1; }
+      .price-row .pharm-info .name { font-weight: 600; }
+      .price-row .pharm-info .addr { font-size: .8rem; color: #666; }
+      .price-row .price-tag { font-weight: 700; font-size: 1rem; }
+
+      /* Pharmacy list */
+      #pharmacy-list {
+        list-style: none; padding: 0; margin: 0;
+        display: flex; flex-direction: column; gap: 8px;
+      }
+      #pharmacy-list li {
+        background: #fff; border-radius: 12px; padding: 12px 14px;
+        box-shadow: 0 2px 6px rgba(15,23,42,.06); cursor: pointer;
+        transition: background .15s;
+      }
+      #pharmacy-list li:hover { background: #eef1f8; }
+      .pharm-name { font-weight: 600; margin-bottom: 2px; }
+      .pharm-address { font-size: .875rem; color: #555; }
+      .pharm-meta { font-size: .8rem; color: #888; margin-top: 2px; }
+
+      .leaflet-popup-content {
+        font-family: "Inter", system-ui, sans-serif; font-size: .875rem; line-height: 1.4;
+      }
+      .leaflet-popup-content strong { display: block; margin-bottom: 4px; }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <h2>Pharmacy Rx Assistant</h2>
+      <div id="map"></div>
+      <p id="status">Ask ChatGPT to find pharmacies, check drug prices, or ask about prescriptions.</p>
+      <div id="info-panel"></div>
+      <ul id="pharmacy-list"></ul>
+    </div>
+
+    <script type="module">
+      // -----------------------------------------------------------------------
+      // Map setup
+      // -----------------------------------------------------------------------
+      const map = L.map("map").setView([37.78, -122.42], 13);
+      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        attribution: "&copy; OpenStreetMap contributors",
+        maxZoom: 19,
+      }).addTo(map);
+
+      const markersLayer = L.layerGroup().addTo(map);
+      let userMarker = null;
+
+      // -----------------------------------------------------------------------
+      // Icon helpers
+      // -----------------------------------------------------------------------
+      function makeDotIcon(color, size = 12, border = 2) {
+        return L.divIcon({
+          className: "",
+          html: `<div style="background:${color};width:${size}px;height:${size}px;border-radius:50%;border:${border}px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.3)"></div>`,
+          iconSize: [size + border * 2, size + border * 2],
+          iconAnchor: [(size + border * 2) / 2, (size + border * 2) / 2],
+          popupAnchor: [0, -(size / 2 + border)],
+        });
+      }
+
+      function makePriceIcon(color, priceText) {
+        return L.divIcon({
+          className: "",
+          html: `<div style="background:${color};color:#fff;font-family:Inter,system-ui,sans-serif;font-size:11px;font-weight:700;padding:2px 6px;border-radius:8px;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.3);white-space:nowrap">${priceText}</div>`,
+          iconSize: [50, 22],
+          iconAnchor: [25, 11],
+          popupAnchor: [0, -14],
+        });
+      }
+
+      const defaultPharmIcon = makeDotIcon("#10b981");
+      const userIcon = makeDotIcon("#3b82f6", 14, 3);
+
+      // -----------------------------------------------------------------------
+      // DOM refs
+      // -----------------------------------------------------------------------
+      const listEl = document.getElementById("pharmacy-list");
+      const statusEl = document.getElementById("status");
+      const infoPanel = document.getElementById("info-panel");
+
+      function clearAll() {
+        markersLayer.clearLayers();
+        if (userMarker) { map.removeLayer(userMarker); userMarker = null; }
+        listEl.innerHTML = "";
+        infoPanel.innerHTML = "";
+      }
+
+      function addUserMarker(loc) {
+        if (!loc) return [];
+        userMarker = L.marker([loc.lat, loc.lng], { icon: userIcon })
+          .addTo(map).bindPopup("Your location");
+        return [[loc.lat, loc.lng]];
+      }
+
+      function fitMap(bounds) {
+        if (bounds.length > 1) map.fitBounds(bounds, { padding: [30, 30] });
+        else if (bounds.length === 1) map.setView(bounds[0], 14);
+      }
+
+      // -----------------------------------------------------------------------
+      // Render: Pharmacies list + map
+      // -----------------------------------------------------------------------
+      function renderPharmacies(pharmacies, userLocation) {
+        clearAll();
+        const bounds = addUserMarker(userLocation);
+
+        pharmacies.forEach((p) => {
+          const features = [
+            p.is_24hr && "24hr", p.has_drive_through && "Drive-thru", p.has_delivery && "Delivery"
+          ].filter(Boolean);
+
+          const popupHtml = [
+            `<strong>${p.name}</strong>`,
+            p.address,
+            p.phone ? `Phone: ${p.phone}` : "",
+            p.hours ? `Hours: ${p.hours}` : "",
+            features.length ? features.join(" · ") : "",
+            p.distance_km != null ? `${p.distance_km} km away` : "",
+          ].filter(Boolean).join("<br>");
+
+          L.marker([p.lat, p.lng], { icon: defaultPharmIcon })
+            .addTo(markersLayer).bindPopup(popupHtml);
+          bounds.push([p.lat, p.lng]);
+        });
+
+        fitMap(bounds);
+
+        if (pharmacies.length === 0) {
+          statusEl.textContent = "No pharmacies found nearby.";
+          return;
+        }
+        statusEl.textContent = `${pharmacies.length} pharmacy(ies) found`;
+
+        pharmacies.forEach((p) => {
+          const features = [
+            p.is_24hr && "24hr", p.has_drive_through && "Drive-thru", p.has_delivery && "Delivery"
+          ].filter(Boolean);
+
+          const li = document.createElement("li");
+          li.innerHTML = `
+            <div class="pharm-name">${p.name}</div>
+            <div class="pharm-address">${p.address}</div>
+            <div class="pharm-meta">
+              ${p.distance_km != null ? `${p.distance_km} km away` : ""}
+              ${features.length ? ` · ${features.join(" · ")}` : ""}
+            </div>`;
+          li.addEventListener("click", () => {
+            map.setView([p.lat, p.lng], 16);
+            markersLayer.eachLayer((layer) => {
+              if (layer.getLatLng?.().lat === p.lat && layer.getLatLng?.().lng === p.lng)
+                layer.openPopup();
+            });
+          });
+          listEl.appendChild(li);
+        });
+      }
+
+      // -----------------------------------------------------------------------
+      // Render: Pharmacy detail
+      // -----------------------------------------------------------------------
+      function renderPharmacyDetail(pharmacy) {
+        renderPharmacies([pharmacy], null);
+        map.setView([pharmacy.lat, pharmacy.lng], 16);
+        setTimeout(() => markersLayer.eachLayer((l) => l.openPopup?.()), 200);
+      }
+
+      // -----------------------------------------------------------------------
+      // Render: Rx answer card
+      // -----------------------------------------------------------------------
+      function renderRxAnswer(data) {
+        clearAll();
+        if (!data.found) {
+          statusEl.textContent = data.message || "No drug identified.";
+          return;
+        }
+        statusEl.textContent = "";
+        const d = data.drug;
+
+        const card = document.createElement("div");
+        card.className = "card";
+        card.innerHTML = `
+          <div class="card-title">${d.name} <span style="font-weight:400;color:#666">(${d.generic_name})</span></div>
+          <div style="font-size:.8rem;color:#888;margin-bottom:10px">${d.drug_class}</div>
+          <div class="card-row">
+            <span class="label">Coverage</span>
+            <span class="tier-badge tier-${d.tier}">Tier ${d.tier}</span>
+          </div>
+          <div class="card-row">
+            <span class="label">Copay</span>
+            <span class="value">$${d.copay}</span>
+          </div>
+          <div class="card-row">
+            <span class="label">Retail price</span>
+            <span class="value">$${d.retail_price}</span>
+          </div>
+          ${d.generic_price != null ? `<div class="card-row"><span class="label">Generic price</span><span class="value">$${d.generic_price}</span></div>` : ""}
+          ${d.requires_prior_auth ? `<div class="prior-auth">⚠ Prior authorization required</div>` : ""}
+          ${d.savings != null ? `<div class="savings">💰 Save ~$${d.savings.toFixed(2)} by switching to generic ${d.generic_name}</div>` : ""}
+          ${d.common_alternatives.length ? `<div class="alternatives">Alternatives: ${d.common_alternatives.join(", ")}</div>` : ""}
+        `;
+        infoPanel.appendChild(card);
+      }
+
+      // -----------------------------------------------------------------------
+      // Render: Price comparison
+      // -----------------------------------------------------------------------
+      function renderPriceComparison(data) {
+        clearAll();
+        if (!data.found) {
+          statusEl.textContent = "No pricing data found.";
+          return;
+        }
+
+        statusEl.textContent = `Price comparison: ${data.drug_name}`;
+        const comparisons = data.comparisons;
+        const bounds = addUserMarker(data.userLocation);
+
+        // Determine price tiers
+        const minPrice = comparisons[0]?.price ?? 0;
+        const maxPrice = comparisons[comparisons.length - 1]?.price ?? 0;
+        const range = maxPrice - minPrice || 1;
+
+        function priceColor(price) {
+          const pct = (price - minPrice) / range;
+          if (pct <= 0.33) return "#10b981"; // green
+          if (pct <= 0.66) return "#f59e0b"; // yellow
+          return "#ef4444"; // red
+        }
+
+        comparisons.forEach((c, i) => {
+          const color = priceColor(c.price);
+          const icon = makePriceIcon(color, `$${c.price.toFixed(0)}`);
+
+          const popupHtml = [
+            `<strong>${c.pharmacy_name}</strong>`,
+            c.address,
+            `<strong>$${c.price.toFixed(2)}</strong>`,
+            c.distance_km != null ? `${c.distance_km} km away` : "",
+          ].filter(Boolean).join("<br>");
+
+          L.marker([c.lat, c.lng], { icon }).addTo(markersLayer).bindPopup(popupHtml);
+          bounds.push([c.lat, c.lng]);
+
+          // Price list row
+          const row = document.createElement("div");
+          row.className = "price-row";
+          row.style.background = i === 0 ? "#ecfdf5" : "#fff";
+          row.innerHTML = `
+            <div class="price-rank" style="background:${color}">${i + 1}</div>
+            <div class="pharm-info">
+              <div class="name">${c.pharmacy_name}${i === 0 ? " ★ Best price" : ""}</div>
+              <div class="addr">${c.address}${c.distance_km != null ? ` · ${c.distance_km} km` : ""}</div>
+            </div>
+            <div class="price-tag" style="color:${color}">$${c.price.toFixed(2)}</div>
+          `;
+          row.addEventListener("click", () => {
+            map.setView([c.lat, c.lng], 16);
+            markersLayer.eachLayer((layer) => {
+              if (layer.getLatLng?.().lat === c.lat && layer.getLatLng?.().lng === c.lng)
+                layer.openPopup();
+            });
+          });
+          infoPanel.appendChild(row);
+        });
+
+        fitMap(bounds);
+      }
+
+      // -----------------------------------------------------------------------
+      // Render: Drug interactions
+      // -----------------------------------------------------------------------
+      function renderInteractions(data) {
+        clearAll();
+        const { interactions, drug_names } = data;
+
+        if (interactions.length === 0) {
+          statusEl.textContent = `No known interactions between: ${drug_names.join(", ")}`;
+          const card = document.createElement("div");
+          card.className = "card";
+          card.innerHTML = `<div class="card-title" style="color:#10b981">✓ No interactions found</div>
+            <div style="font-size:.875rem;color:#666">No known interactions between ${drug_names.join(", ")}. Always consult your pharmacist.</div>`;
+          infoPanel.appendChild(card);
+          return;
+        }
+
+        statusEl.textContent = `${interactions.length} interaction(s) found`;
+
+        interactions.forEach((ix) => {
+          const card = document.createElement("div");
+          card.className = `interaction-card severity-${ix.severity}`;
+          card.innerHTML = `
+            <div class="severity-label">${ix.severity} severity</div>
+            <div class="drug-pair">${ix.drug_a} + ${ix.drug_b}</div>
+            <div>${ix.description}</div>
+          `;
+          infoPanel.appendChild(card);
+        });
+      }
+
+      // -----------------------------------------------------------------------
+      // Handle structured content from tool results
+      // -----------------------------------------------------------------------
+      function handleStructuredContent(sc) {
+        if (!sc) return;
+        switch (sc.action) {
+          case "show_pharmacies":
+            renderPharmacies(sc.pharmacies || [], sc.userLocation || null);
+            break;
+          case "show_pharmacy_detail":
+            if (sc.pharmacy) renderPharmacyDetail(sc.pharmacy);
+            break;
+          case "show_rx_answer":
+            renderRxAnswer(sc);
+            break;
+          case "show_price_comparison":
+            renderPriceComparison(sc);
+            break;
+          case "show_interactions":
+            renderInteractions(sc);
+            break;
+        }
+      }
+
+      // -----------------------------------------------------------------------
+      // MCP Apps bridge: JSON-RPC over postMessage
+      // -----------------------------------------------------------------------
+      let rpcId = 0;
+      const pendingRequests = new Map();
+
+      const rpcNotify = (method, params) => {
+        window.parent.postMessage({ jsonrpc: "2.0", method, params }, "*");
+      };
+
+      const rpcRequest = (method, params) =>
+        new Promise((resolve, reject) => {
+          const id = ++rpcId;
+          pendingRequests.set(id, { resolve, reject });
+          window.parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
+        });
+
+      window.addEventListener("message", (event) => {
+        if (event.source !== window.parent) return;
+        const message = event.data;
+        if (!message || message.jsonrpc !== "2.0") return;
+
+        // Responses to our requests
+        if (typeof message.id === "number") {
+          const pending = pendingRequests.get(message.id);
+          if (!pending) return;
+          pendingRequests.delete(message.id);
+          if (message.error) { pending.reject(message.error); return; }
+          pending.resolve(message.result);
+          return;
+        }
+
+        // Notifications from ChatGPT (model-initiated tool calls)
+        if (typeof message.method !== "string") return;
+        if (message.method === "ui/notifications/tool-result") {
+          handleStructuredContent(message.params?.structuredContent);
+        }
+      }, { passive: true });
+
+      const initializeBridge = async () => {
+        const appInfo = { name: "pharmacy-rx-assistant", version: "2.0.0" };
+        const appCapabilities = {};
+        const protocolVersion = "2026-01-26";
+        try {
+          await rpcRequest("ui/initialize", { appInfo, appCapabilities, protocolVersion });
+          rpcNotify("ui/notifications/initialized", {});
+        } catch (error) {
+          console.error("Failed to initialize the MCP Apps bridge:", error);
+        }
+      };
+
+      initializeBridge();
+    </script>
+  </body>
+</html>
